@@ -21,4 +21,28 @@ if IFS= read -r remote < <(git remote) && [ -n "$remote" ]; then
   exit 0
 fi
 
-gh repo create "$repo_name" --private --source=. --remote=origin --push
+status="$(gh auth status --hostname github.com 2>&1)"
+mapfile -t owners < <(sed -n 's/.*Logged in to github.com account \([^ ]*\).*/\1/p' <<<"$status")
+active="$(grep -B2 'Active account: true' <<<"$status" | sed -n 's/.*account \([^ ]*\).*/\1/p')"
+printf 'Choose account for %b%s%b:\n' "$blue" "$repo_name" "$reset"
+for i in "${!owners[@]}"; do
+  [ "${owners[i]}" = "$active" ] && default=$((i + 1))
+  printf '  %d) %s\n' "$((i + 1))" "${owners[i]}"
+done
+read -rp "Account [${default:-1}]: " choice
+choice="${choice:-${default:-1}}"
+if ! [[ "$choice" =~ ^[0-9]+$ ]] || ((choice < 1 || choice > ${#owners[@]})); then
+  printf 'Invalid choice: %s\n' "$choice" >&2
+  exit 1
+fi
+owner="${owners[choice - 1]}"
+
+read -rp "Create private repo $owner/$repo_name? [y/N] " confirm
+[[ "$confirm" =~ ^[yY]$ ]] || exit 1
+
+if [ "$owner" != "$active" ]; then
+  gh auth switch --hostname github.com --user "$owner"
+  trap 'gh auth switch --hostname github.com --user "$active"' EXIT
+fi
+
+gh repo create "$owner/$repo_name" --private --source=. --remote=origin --push
